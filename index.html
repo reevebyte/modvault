@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/png" href="/app-icon.png" />
+    <title>ModVault — 游戏补丁与存档管理器</title>
+    <script>
+      (function () {
+        try {
+          var resolved = localStorage.getItem("mv_theme_resolved");
+          if (resolved !== "dark" && resolved !== "light") {
+            resolved =
+              window.matchMedia &&
+              window.matchMedia("(prefers-color-scheme: dark)").matches
+                ? "dark"
+                : "light";
+          }
+          var root = document.documentElement;
+          root.setAttribute(
+            "data-theme",
+            resolved === "dark" ? "modvault-dark" : "modvault-light",
+          );
+          if (resolved === "dark") {
+            root.classList.add("dark");
+          } else {
+            root.classList.remove("dark");
+          }
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body class="antialiased selection:bg-foreground/15 selection:text-foreground">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

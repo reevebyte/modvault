@@ -1,0 +1,12 @@
+node_modules
+dist
+dist-ssr
+*.local
+src-tauri/target
+*.db
+*.db-wal
+*.db-shm
+*.key
+*.key.pub
+.agents/
+.DS_Store
