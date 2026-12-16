@@ -1,25 +1,67 @@
 <div align="center">
   <img src="public/app-icon.png" alt="ModVault" width="76" height="76" />
   <h1>ModVault</h1>
-  <p>面向 Windows 的现代游戏 Mod、补丁与本地存档一体化桌面管理器</p>
+  <p><strong>专为 Windows 玩家打造的 Mod、汉化补丁与本地存档一体化桌面管理器</strong></p>
+  <p>一键可逆开关不留残留 | 同盘硬链接零额外占用 | 后台自动备份存档 | WebDAV 跨设备同步</p>
   <p>
     <a href="https://github.com/reevebyte/modvault/releases"><img src="https://img.shields.io/github/v/release/reevebyte/modvault?style=flat-square&label=Release" alt="Release" /></a>
+    <a href="https://github.com/reevebyte/modvault/releases"><img src="https://img.shields.io/github/downloads/reevebyte/modvault/total?style=flat-square&label=Downloads" alt="Downloads" /></a>
+    <a href="https://github.com/reevebyte/modvault/stargazers"><img src="https://img.shields.io/github/stars/reevebyte/modvault?style=flat-square&label=Stars" alt="Stars" /></a>
     <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-262522?style=flat-square" alt="Windows 10/11" />
     <img src="https://img.shields.io/badge/Built%20with-Tauri%20v2%20%2B%20Rust-3a3733?style=flat-square" alt="Tauri v2 + Rust" />
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-2f855a?style=flat-square" alt="MIT License" /></a>
   </p>
   <p>
-    <a href="#核心功能">核心功能</a> ·
-    <a href="#架构与数据安全">架构与数据安全</a> ·
-    <a href="#下载与安装">下载与安装</a> ·
-    <a href="#常见问题">常见问题</a> ·
+    <strong>简体中文</strong> | <a href="README_EN.md">English</a>
+  </p>
+  <p>
+    <a href="#为什么用-modvault">为什么用 ModVault</a> |
+    <a href="#界面预览">界面预览</a> |
+    <a href="#核心功能">核心功能</a> |
+    <a href="#下载与安装">下载与安装</a> |
+    <a href="#常见问题">常见问题</a> |
     <a href="#本地开发">本地开发</a>
   </p>
 </div>
 
+<p align="center">
+  <img src="docs/images/hero-patches-light.png" alt="ModVault 主界面预览" width="100%" />
+</p>
+
 ---
 
-**ModVault** 专注于解决单机与 PC 游戏「补丁/汉化打完难清理、Mod 文件冲突难排查、换设备存档接不上」的痛点，基于 **Tauri v2 + React + Rust** 构建，兼具轻量体积与高可靠性。
+## 为什么用 ModVault？
+
+**ModVault** 基于 **Tauri v2 + React + Rust** 构建，专注解决单机与 Steam 玩家「补丁/汉化打完难清理、Mod 冲突难排查、大补丁占双倍硬盘、换设备存档接不上」的真实痛点，轻量顺滑且数据完全由你掌控。
+
+| 传统手动折腾的痛点 | ModVault 的解法 |
+| :--- | :--- |
+| **打完汉化 / 补丁想还原，游戏目录早已混成一团** | 启用前自动备份即将覆盖的原版文件；禁用时严格按逆序还原，游戏目录一键恢复纯净。 |
+| **几 GB 的材质包 / 完整补丁备份一份就占双倍硬盘** | 仓库与游戏同盘时，对 `>= 4 KB` 不可变资源采用**只读 NTFS 硬链接**，秒级切换且几乎不占额外空间。 |
+| **`.exe` 安装程序类汉化 / DLC 补丁，传统管理器接管不了** | 内置**安装程序目录快照捕获**，自动追踪安装过程中新增与修改的文件，一键转化为可逆补丁。 |
+| **玩到一半坏档、误删存档，或重装系统进度丢失** | 后台轻量监测游戏进程，支持运行中定时 + 退出自动去重快照；每次还原前自动保留安全回滚备份。 |
+| **台式机、笔记本、Windows 掌机换着玩，存档和补丁不同步** | 内置 **WebDAV 网盘**（坚果云等）与本地同步盘支持，跨盘符 / 跨用户名自动适配路径。 |
+
+---
+
+## 界面预览
+
+<p align="center">
+  <strong>深色模式 — 存档自动识别、快照备份与安全回滚</strong><br />
+  <img src="docs/images/saves-dark.png" alt="ModVault 存档管理深色模式" width="100%" />
+</p>
+
+<p align="center">
+  <strong>存储治理 — 空间占比透视、仓库迁移与自动备份策略</strong><br />
+  <img src="docs/images/settings-storage-light.png" alt="ModVault 存储空间治理" width="100%" />
+</p>
+
+<p align="center">
+  <strong>跨设备同步 — WebDAV 与本地同步盘配置（深色模式）</strong><br />
+  <img src="docs/images/settings-sync-dark.png" alt="ModVault WebDAV 跨设备同步" width="100%" />
+</p>
+
+---
 
 ## 核心功能
 
@@ -52,6 +94,13 @@
 
 ---
 
+## 下载与安装
+
+1. 前往 [GitHub Releases](https://github.com/reevebyte/modvault/releases/latest) 下载最新版 `ModVault_<version>_x64-setup.exe` 安装包运行安装。
+2. 安装后可在应用内 **设置 → 关于 → 检查更新** 接收后续签名更新。
+
+---
+
 ## 架构与数据安全
 
 ModVault 将**可跨设备同步的资产**与**本机状态库**清晰解耦：
@@ -63,13 +112,6 @@ ModVault 将**可跨设备同步的资产**与**本机状态库**清晰解耦：
 | `<仓库根目录>/originals/` | 首次覆盖游戏原生文件时提取的原版备份 |
 | `<存档目录>/custom/` | ZIP 格式历史存档快照与还原前 `_pre_restore` 安全备份 |
 | WebDAV 账号凭据 | 在 Windows 上使用系统 **DPAPI** 本机加密存储，绝不以明文落盘 |
-
----
-
-## 下载与安装
-
-1. 前往 [GitHub Releases](https://github.com/reevebyte/modvault/releases) 下载最新版 `ModVault_<version>_x64-setup.exe` 安装包运行安装。
-2. 安装后可在应用内 **设置 → 关于 → 检查更新** 接收后续签名更新。
 
 ---
 
@@ -109,7 +151,7 @@ ModVault 将**可跨设备同步的资产**与**本机状态库**清晰解耦：
 
 ### 环境要求
 - Windows 10 / 11
-- Node.js 22+ 与 pnpm 9+
+- Node.js 22+ 与 pnpm 11+
 - Rust stable（含 Visual Studio C++ Build Tools）
 
 ### 常用命令
@@ -138,3 +180,5 @@ pnpm tauri build --bundles nsis
 ## 开源协议
 
 基于 [MIT License](LICENSE) 开源。
+
+如果 ModVault 帮到了你，欢迎点个 **Star** 支持项目持续更新，也欢迎在 [Issues](https://github.com/reevebyte/modvault/issues) 提交建议或反馈！
