@@ -317,6 +317,10 @@ pub fn init_db(db_path: &Path) -> Result<Connection, AppError> {
         [],
     );
     let _ = conn.execute(
+        "ALTER TABLE games ADD COLUMN keep_when_uninstalled INTEGER NOT NULL DEFAULT 0",
+        [],
+    );
+    let _ = conn.execute(
         "ALTER TABLE patch_files ADD COLUMN was_preexisting INTEGER NOT NULL DEFAULT 0",
         [],
     );
@@ -1335,7 +1339,8 @@ pub fn prune_empty_uninstalled_games(conn: &Connection) -> Result<Vec<String>, A
         let mut stmt = conn.prepare(
             "SELECT g.id, g.source, g.steam_app_id, g.install_dir
              FROM games g
-             WHERE NOT EXISTS (SELECT 1 FROM save_snapshots s WHERE s.game_id = g.id)
+             WHERE g.keep_when_uninstalled = 0
+               AND NOT EXISTS (SELECT 1 FROM save_snapshots s WHERE s.game_id = g.id)
                AND NOT EXISTS (SELECT 1 FROM patches p WHERE p.game_id = g.id)",
         )?;
         let rows = stmt.query_map([], |row| {
@@ -1822,6 +1827,119 @@ pub fn update_game_launch_config(
     if changed == 0 {
         return Err(AppError::NotFound(format!("未找到游戏: {game_id}")));
     }
+    get_game(conn, game_id)
+}
+
+pub fn set_game_keep_when_uninstalled(
+    conn: &Connection,
+    game_id: &str,
+    keep: bool,
+) -> Result<(), AppError> {
+    conn.execute(
+        "UPDATE games SET keep_when_uninstalled = ?1 WHERE id = ?2",
+        params![if keep { 1 } else { 0 }, game_id],
+    )?;
+    Ok(())
+}
+
+fn norm_win_path_key(raw: &str) -> String {
+    raw.trim()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_lowercase()
+}
+
+fn rebase_path_under(old_root: &str, new_root: &str, candidate: &str) -> String {
+    let old_key = norm_win_path_key(old_root);
+    let cand_trimmed = candidate.trim();
+    if old_key.is_empty() || cand_trimmed.is_empty() {
+        return candidate.to_string();
+    }
+    let cand_norm = cand_trimmed.replace('/', "\\");
+    let cand_key = cand_norm.trim_end_matches('\\').to_lowercase();
+    let new_clean = new_root.trim().trim_end_matches(&['\\', '/'][..]);
+    if cand_key == old_key {
+        return new_clean.to_string();
+    }
+    let prefix = format!("{old_key}\\");
+    if cand_key.starts_with(&prefix) {
+        let suffix = &cand_norm[prefix.len()..];
+        let sep = if new_clean.contains('/') && !new_clean.contains('\\') {
+            '/'
+        } else {
+            '\\'
+        };
+        let suffix_clean = if sep == '/' {
+            suffix.replace('\\', "/")
+        } else {
+            suffix.to_string()
+        };
+        return format!("{new_clean}{sep}{suffix_clean}");
+    }
+    candidate.to_string()
+}
+
+pub fn relocate_game_install_dir(
+    conn: &Connection,
+    game_id: &str,
+    new_install_dir: &str,
+) -> Result<Game, AppError> {
+    let clean_dir = new_install_dir
+        .trim()
+        .trim_end_matches(&['\\', '/'][..])
+        .to_string();
+    if clean_dir.is_empty() || !Path::new(&clean_dir).is_dir() {
+        return Err(AppError::InvalidInput("所选游戏目录不存在".into()));
+    }
+    let game = get_game(conn, game_id)?;
+    let new_key = norm_win_path_key(&clean_dir);
+
+    {
+        let mut stmt = conn.prepare("SELECT id, install_dir FROM games WHERE id != ?1")?;
+        let mut rows = stmt.query(params![game_id])?;
+        while let Some(row) = rows.next()? {
+            let other_dir: String = row.get(1)?;
+            if norm_win_path_key(&other_dir) == new_key {
+                return Err(AppError::InvalidInput("该目录已被其他游戏占用".into()));
+            }
+        }
+    }
+
+    let next_launch = if game.custom_launch_path.trim().is_empty() {
+        String::new()
+    } else {
+        rebase_path_under(&game.install_dir, &clean_dir, &game.custom_launch_path)
+    };
+    let next_custom_saves: Vec<String> = game
+        .custom_save_paths
+        .iter()
+        .map(|p| rebase_path_under(&game.install_dir, &clean_dir, p))
+        .collect();
+    let next_ignored_saves: Vec<String> = game
+        .ignored_save_paths
+        .iter()
+        .map(|p| rebase_path_under(&game.install_dir, &clean_dir, p))
+        .collect();
+
+    let custom_json =
+        serde_json::to_string(&next_custom_saves).map_err(|e| AppError::Other(e.to_string()))?;
+    let ignored_json =
+        serde_json::to_string(&next_ignored_saves).map_err(|e| AppError::Other(e.to_string()))?;
+
+    conn.execute(
+        "UPDATE games
+         SET install_dir = ?1,
+             custom_launch_path = ?2,
+             custom_save_paths = ?3,
+             ignored_save_paths = ?4,
+             has_anti_cheat_cached = NULL,
+             keep_when_uninstalled = 0,
+             in_workspace = 1,
+             hidden = 0
+         WHERE id = ?5",
+        params![clean_dir, next_launch, custom_json, ignored_json, game_id],
+    )?;
+    let _ = prune_empty_game_groups(conn);
     get_game(conn, game_id)
 }
 
@@ -2380,5 +2498,57 @@ mod tests {
         assert!(get_game(&conn, "steam-empty").is_err());
         assert!(get_game(&conn, "steam-snap").is_ok());
         assert!(list_game_groups(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn relocate_game_install_dir_rebases_paths_and_keep_when_uninstalled_prevents_pruning() {
+        let tmp = tempdir().unwrap();
+        let db_path = tmp.path().join("modvault.db");
+        let old_dir = tmp.path().join("DriveD").join("SummerClover");
+        let new_dir = tmp.path().join("DriveE").join("Games").join("SummerClover");
+        let external_save = tmp.path().join("AppData").join("SummerClover");
+        std::fs::create_dir_all(&old_dir).unwrap();
+        std::fs::create_dir_all(&new_dir).unwrap();
+        std::fs::create_dir_all(&external_save).unwrap();
+
+        let conn = init_db(&db_path).unwrap();
+        let internal_save = old_dir.join("www").join("save").to_string_lossy().into_owned();
+        let external_save_str = external_save.to_string_lossy().into_owned();
+        let game = insert_manual_game(
+            &conn,
+            "夏色四叶草",
+            &old_dir.to_string_lossy(),
+            vec![internal_save, external_save_str.clone()],
+        )
+        .unwrap();
+        let launch_in_old = old_dir.join("Game.exe").to_string_lossy().into_owned();
+        update_game_launch_config(&conn, &game.id, &launch_in_old, "--fullscreen").unwrap();
+        set_game_keep_when_uninstalled(&conn, &game.id, true).unwrap();
+
+        // Simulate moving folder from old_dir to new_dir
+        std::fs::remove_dir_all(&old_dir).unwrap();
+
+        // Because keep_when_uninstalled = 1, empty uninstalled game is preserved
+        let pruned = prune_empty_uninstalled_games(&conn).unwrap();
+        assert!(pruned.is_empty());
+        let missing = get_game(&conn, &game.id).unwrap();
+        assert!(!missing.dir_exists);
+
+        // Relocate to new_dir: re-validates dir_exists, rebases internal paths, preserves external paths
+        let relocated =
+            relocate_game_install_dir(&conn, &game.id, &new_dir.to_string_lossy()).unwrap();
+        assert!(relocated.dir_exists);
+        assert_eq!(relocated.install_dir, new_dir.to_string_lossy().as_ref());
+        assert_eq!(
+            relocated.custom_launch_path,
+            new_dir.join("Game.exe").to_string_lossy().as_ref()
+        );
+        assert_eq!(
+            relocated.custom_save_paths,
+            vec![
+                new_dir.join("www").join("save").to_string_lossy().into_owned(),
+                external_save_str,
+            ]
+        );
     }
 }

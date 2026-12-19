@@ -1,7 +1,7 @@
 {
   "name": "modvault",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "ModVault — Windows 游戏 Mod、补丁与本地存档一体化桌面管理器",
   "license": "MIT",
   "homepage": "https://github.com/reevebyte/modvault",

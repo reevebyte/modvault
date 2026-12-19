@@ -419,6 +419,16 @@ export const api = {
       return { ...g };
     }),
 
+  relocateGameInstallDir: (gameId: string, newInstallDir: string) =>
+    call<Game>("relocate_game_install_dir", { gameId, newInstallDir }, () => {
+      const trimmed = newInstallDir.trim();
+      const g = previewGames.find((x) => x.id === gameId);
+      if (!g) throw new Error("找不到该游戏");
+      g.installDir = trimmed;
+      g.dirExists = true;
+      return { ...g };
+    }),
+
   updateGameSaveConfig: (gameId: string, customSavePaths: string[]) =>
     call<Game>(
       "update_game_save_config",
@@ -1208,7 +1218,7 @@ export const api = {
         let gameRemoved = false;
         if (idx >= 0) {
           const g = previewGames[idx];
-          if (!remPatches && !remSnaps && g.source === "steam" && !g.dirExists) {
+          if (!remPatches && !remSnaps && !g.dirExists) {
             previewGames.splice(idx, 1);
             prunePreviewEmptyGroups();
             gameRemoved = true;
@@ -1233,16 +1243,48 @@ export const api = {
   prepareUninstall: (gameId: string, options: CleanupOptions) =>
     call<CleanupReport>("prepare_uninstall", { gameId, options }, () => {
       const g = previewGames.find((x) => x.id === gameId);
+      const activeCount = previewPatches.filter(
+        (p) => p.gameId === gameId && p.enabled,
+      ).length;
       previewPatches = previewPatches.map((p) =>
         p.gameId === gameId ? { ...p, enabled: false, enableOrder: null } : p,
       );
+      let deletedPatches = 0;
+      let deletedSnapshots = 0;
+      let freedBytes = 0;
+      if (options.deletePatches) {
+        const toDel = previewPatches.filter((p) => p.gameId === gameId);
+        deletedPatches = toDel.length;
+        freedBytes += toDel.reduce((acc, p) => acc + p.totalBytes, 0);
+        previewPatches = previewPatches.filter((p) => p.gameId !== gameId);
+      }
+      if (options.deleteSnapshots && !options.backupSaves) {
+        const toDel = previewSnapshots.filter((s) => s.gameId === gameId);
+        deletedSnapshots = toDel.length;
+        freedBytes += toDel.reduce((acc, s) => acc + s.totalBytes, 0);
+        previewSnapshots = previewSnapshots.filter((s) => s.gameId !== gameId);
+      }
+      previewGames.forEach((item, idx) => {
+        if (item.id === gameId) {
+          previewGames[idx] = {
+            ...item,
+            enabledPatchCount: 0,
+            patchCount: previewPatches.filter((p) => p.gameId === gameId).length,
+            snapshotCount: previewSnapshots.filter((s) => s.gameId === gameId)
+              .length,
+          };
+        }
+      });
       return {
         gameId,
         gameName: g?.name ?? "",
         createdSnapshots: [],
-        disabledPatches: 1,
-        removedFiles: 1,
-        restoredOriginals: 1,
+        disabledPatches: activeCount,
+        removedFiles: activeCount,
+        restoredOriginals: activeCount,
+        deletedPatches,
+        deletedSnapshots,
+        freedBytes,
         remainingEnabledPatches: 0,
         remainingOriginalBackups: 0,
         steamUninstallUrl: g?.steamAppId ? `steam://uninstall/${g.steamAppId}` : null,
@@ -1276,7 +1318,7 @@ export const api = {
       const coversBytes = 512 * 1024;
       const databaseBytes = 384 * 1024;
       return {
-        appVersion: "0.1.0",
+        appVersion: "0.1.1",
         appDataDir: "C:\\Users\\demo\\AppData\\Roaming\\com.modvault.app",
         patchRepoBytes,
         patchesBytes,

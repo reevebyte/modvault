@@ -561,7 +561,8 @@ pub fn sync_steam_games_with_covers(
                  install_dir = ?2,
                  cover_path = ?3,
                  sync_key = CASE WHEN TRIM(sync_key) = '' THEN ?4 ELSE sync_key END,
-                 has_anti_cheat_cached = ?5
+                 has_anti_cheat_cached = ?5,
+                 keep_when_uninstalled = 0
              WHERE id = ?6",
         )?;
         let mut insert_stmt = conn.prepare(

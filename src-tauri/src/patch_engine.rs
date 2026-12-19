@@ -122,20 +122,54 @@ pub fn set_readonly_flag(path: &Path, readonly: bool) {
 }
 
 pub fn remove_file_force(path: &Path) -> io::Result<()> {
-    set_readonly_flag(path, false);
-    std::fs::remove_file(path)
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {
+            set_readonly_flag(path, false);
+            std::fs::remove_file(path)
+        }
+        Err(err) => Err(err),
+    }
 }
 
 pub fn remove_dir_all_force(path: &Path) -> io::Result<()> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     if !path.exists() {
         return Ok(());
     }
+    let mut files: Vec<PathBuf> = Vec::new();
+    let mut dirs: Vec<PathBuf> = Vec::new();
     for entry in WalkDir::new(path).into_iter().filter_map(Result::ok) {
-        if entry.file_type().is_file() {
-            set_readonly_flag(entry.path(), false);
+        if entry.file_type().is_dir() {
+            dirs.push(entry.into_path());
+        } else {
+            files.push(entry.into_path());
         }
     }
-    std::fs::remove_dir_all(path)
+    if !files.is_empty() {
+        let next_idx = AtomicUsize::new(0);
+        let workers = parallel_worker_count(files.len());
+        std::thread::scope(|s| {
+            for _ in 0..workers {
+                s.spawn(|| loop {
+                    let i = next_idx.fetch_add(1, Ordering::Relaxed);
+                    if i >= files.len() {
+                        break;
+                    }
+                    let _ = remove_file_force(&files[i]);
+                });
+            }
+        });
+    }
+    dirs.sort_by_key(|p| std::cmp::Reverse(p.components().count()));
+    for d in dirs {
+        let _ = std::fs::remove_dir(&d);
+    }
+    if path.exists() {
+        std::fs::remove_dir_all(path)?;
+    }
+    Ok(())
 }
 
 const KNOWN_STRUCTURAL_DIRS: &[&str] = &[
@@ -2758,10 +2792,19 @@ fn is_editable_config_path(path: &Path) -> bool {
 }
 
 fn unlink_if_exists(path: &Path) -> Result<(), AppError> {
-    if path.symlink_metadata().is_ok() {
-        remove_file_force(path)?;
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+            set_readonly_flag(path, false);
+            match std::fs::remove_file(path) {
+                Ok(()) => Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(e) => Err(e.into()),
+            }
+        }
+        Err(err) => Err(err.into()),
     }
-    Ok(())
 }
 
 const HARDLINK_MIN_BYTES: u64 = 4096;
@@ -3577,10 +3620,12 @@ where
                                 bpath,
                                 target,
                             } => (|| -> Result<(), AppError> {
-                                // Copy original back first without removing backup from originals/ until DB commits.
+                                // Link (same NTFS volume) or copy original back first without removing backup from originals/ until DB commits.
                                 unlink_if_exists(target)?;
                                 set_readonly_flag(bpath, false);
-                                std::fs::copy(bpath, target)?;
+                                if std::fs::hard_link(bpath, target).is_err() {
+                                    std::fs::copy(bpath, target)?;
+                                }
                                 restored_originals.fetch_add(1, Ordering::Relaxed);
                                 local_del_items.push((stored_rel.clone(), bpath.clone()));
                                 Ok(())
@@ -3649,8 +3694,20 @@ where
         return Err(e);
     }
 
-    for (_, bpath) in &restored_orig_items {
-        let _ = remove_file_force(bpath);
+    if !restored_orig_items.is_empty() {
+        let next_del = AtomicUsize::new(0);
+        let del_workers = parallel_worker_count(restored_orig_items.len());
+        std::thread::scope(|s| {
+            for _ in 0..del_workers {
+                s.spawn(|| loop {
+                    let i = next_del.fetch_add(1, Ordering::Relaxed);
+                    if i >= restored_orig_items.len() {
+                        break;
+                    }
+                    let _ = remove_file_force(&restored_orig_items[i].1);
+                });
+            }
+        });
     }
 
     let mut sorted_orig_dirs: Vec<PathBuf> = prune_orig_dirs.into_iter().collect();

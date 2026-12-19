@@ -292,8 +292,16 @@ pub struct ImportSaveSnapshotResult {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CleanupOptions {
+    #[serde(default)]
     pub backup_saves: bool,
+    #[serde(default)]
     pub use_custom_save: bool,
+    #[serde(default)]
+    pub delete_patches: bool,
+    #[serde(default)]
+    pub delete_snapshots: bool,
+    #[serde(default)]
+    pub keep_when_uninstalled: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -305,6 +313,9 @@ pub struct CleanupReport {
     pub disabled_patches: usize,
     pub removed_files: usize,
     pub restored_originals: usize,
+    pub deleted_patches: usize,
+    pub deleted_snapshots: usize,
+    pub freed_bytes: u64,
     pub remaining_enabled_patches: i64,
     pub remaining_original_backups: i64,
     pub steam_uninstall_url: Option<String>,

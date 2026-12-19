@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { compareByInitial } from "../lib/format";
+import { openExternalUrl } from "../lib/openExternal";
 import { api, extractErrorMessage } from "../lib/tauri";
 import {
   checkForAppUpdate,
@@ -111,10 +112,12 @@ interface AppState {
   pendingRenameGroupId: string | null;
   pendingDeleteGame: Game | null;
   pendingPurgeGame: Game | null;
+  pendingUninstallGame: Game | null;
   pendingRenameGame: Game | null;
   groupManagerOpen: boolean;
   groupManagerInitialId: string | null;
   runningGameIds: string[];
+  uninstallingGameIds: string[];
   saveRefreshNonce: Record<string, number>;
   patches: Patch[];
   snapshots: SaveSnapshot[];
@@ -146,6 +149,7 @@ interface AppState {
   clearPendingGroupRename: () => void;
   requestDeleteGame: (game: Game | null) => void;
   requestPurgeGame: (game: Game | null) => void;
+  requestUninstallGame: (game: Game | null) => void;
   requestRenameGame: (game: Game | null) => void;
   openGroupManager: (initialId?: string | null) => void;
   closeGroupManager: () => void;
@@ -168,6 +172,7 @@ interface AppState {
   closeBundleExport: () => void;
   applyRunningGames: (nextIds: string[]) => void;
   pollRunningGames: () => Promise<void>;
+  triggerSteamUninstall: (game: Game, customUrl?: string) => Promise<void>;
   scanSteam: () => Promise<void>;
   saveSettings: (next: AppSettings, silent?: boolean) => Promise<void>;
   checkForUpdates: (silent?: boolean) => Promise<void>;
@@ -188,6 +193,7 @@ interface AppState {
 }
 
 const toastTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const steamUninstallWatchers = new Map<string, ReturnType<typeof setInterval>>();
 let pollingRunningGames = false;
 let selectGameSeq = 0;
 let gamesListSeq = 0;
@@ -232,10 +238,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   pendingRenameGroupId: null,
   pendingDeleteGame: null,
   pendingPurgeGame: null,
+  pendingUninstallGame: null,
   pendingRenameGame: null,
   groupManagerOpen: false,
   groupManagerInitialId: null,
   runningGameIds: [],
+  uninstallingGameIds: [],
   saveRefreshNonce: {},
   patches: [],
   snapshots: [],
@@ -354,6 +362,8 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   requestPurgeGame: (game) => set({ pendingPurgeGame: game }),
 
+  requestUninstallGame: (game) => set({ pendingUninstallGame: game }),
+
   requestRenameGame: (game) => set({ pendingRenameGame: game }),
 
   openGroupManager: (initialId = null) =>
@@ -375,12 +385,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ loadingInit: true });
     try {
       const seq = ++gamesListSeq;
-      const [games, gameGroups, settings, runningGameIds] = await Promise.all([
+      const [games, settings, runningGameIds] = await Promise.all([
         api.listGames(),
-        api.listGameGroups(),
         api.getSettings(),
         api.listRunningGames().catch(() => [] as string[]),
       ]);
+      const gameGroups = await api.listGameGroups();
       if (seq !== gamesListSeq) return;
       applyResolvedTheme(settings.theme);
       const firstId =
@@ -513,7 +523,22 @@ export const useAppStore = create<AppState>((set, get) => ({
         games.find((g) => g.inWorkspace && !g.hidden && g.dirExists)?.id ??
         games.find((g) => g.inWorkspace && !g.hidden)?.id ??
         null;
-      set({ games, selectedGameId: nextId, patches: [], snapshots: [] });
+      const hasUninstalled = games.some(
+        (g) => g.inWorkspace && !g.hidden && !g.dirExists,
+      );
+      const resetUninstalledGroup =
+        get().selectedGroupKey === "__uninstalled" && !hasUninstalled;
+      set(
+        resetUninstalledGroup
+          ? {
+              games,
+              selectedGameId: nextId,
+              selectedGroupKey: null,
+              patches: [],
+              snapshots: [],
+            }
+          : { games, selectedGameId: nextId, patches: [], snapshots: [] },
+      );
       await get().refreshGameGroups();
       if (nextId) {
         const [nextPatches, nextSnapshots] = await Promise.all([
@@ -787,5 +812,89 @@ export const useAppStore = create<AppState>((set, get) => ({
         },
       };
     });
+  },
+
+  triggerSteamUninstall: async (game, customUrl) => {
+    const targetUrl =
+      customUrl?.trim() ||
+      (game.steamAppId ? `steam://uninstall/${game.steamAppId}` : "");
+    if (!targetUrl) return;
+
+    try {
+      await openExternalUrl(targetUrl);
+    } catch (err) {
+      get().pushToast("error", extractErrorMessage(err));
+      return;
+    }
+
+    const existing = steamUninstallWatchers.get(game.id);
+    if (existing) {
+      clearInterval(existing);
+      steamUninstallWatchers.delete(game.id);
+    }
+
+    set((s) => ({
+      uninstallingGameIds: s.uninstallingGameIds.includes(game.id)
+        ? s.uninstallingGameIds
+        : [...s.uninstallingGameIds, game.id],
+    }));
+    get().pushToast(
+      "info",
+      `已拉起 Steam 卸载「${game.name}」，完成后将自动通知`,
+    );
+
+    const stopWatching = () => {
+      const timer = steamUninstallWatchers.get(game.id);
+      if (timer) {
+        clearInterval(timer);
+        steamUninstallWatchers.delete(game.id);
+      }
+      set((s) => ({
+        uninstallingGameIds: s.uninstallingGameIds.filter(
+          (id) => id !== game.id,
+        ),
+      }));
+    };
+
+    const deadline = Date.now() + 300_000;
+    let inFlight = false;
+    const timer = setInterval(() => {
+      if (inFlight) return;
+      inFlight = true;
+      void (async () => {
+        try {
+          const games = await api.listGames();
+          const found = games.find((g) => g.id === game.id);
+          if (!found) {
+            stopWatching();
+            await get().refreshGames();
+            get().pushToast(
+              "success",
+              `「${game.name}」已在 Steam 卸载完成，已自动移出列表`,
+            );
+            return;
+          }
+          if (!found.dirExists) {
+            stopWatching();
+            await get().refreshGames();
+            get().pushToast(
+              "success",
+              `「${game.name}」已在 Steam 卸载完成，已保留备份至「已卸载」`,
+            );
+            return;
+          }
+          if (Date.now() >= deadline) {
+            stopWatching();
+          }
+        } catch {
+          if (Date.now() >= deadline) {
+            stopWatching();
+          }
+        } finally {
+          inFlight = false;
+        }
+      })();
+    }, 1500);
+    steamUninstallWatchers.set(game.id, timer);
   },
 }));

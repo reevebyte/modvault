@@ -191,6 +191,7 @@ pub fn run() {
             commands::add_manual_game,
             commands::delete_game,
             commands::rename_game,
+            commands::relocate_game_install_dir,
             commands::update_game_save_config,
             commands::update_game_ignored_save_paths,
             commands::update_game_launch_config,

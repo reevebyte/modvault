@@ -69,9 +69,18 @@ where
 #[tauri::command]
 pub async fn list_games(app: tauri::AppHandle) -> Result<Vec<Game>, AppError> {
     run_blocking(move || {
-        let state = app.state::<DbState>();
-        let conn = state.0.lock().map_err(|_| AppError::Other("数据库锁异常".into()))?;
-        db::list_games(&conn)
+        let covers_dir = resolve_covers_dir(&app);
+        let (pruned_ids, games) = {
+            let state = app.state::<DbState>();
+            let conn = state.0.lock().map_err(|_| AppError::Other("数据库锁异常".into()))?;
+            let pruned_ids = db::prune_empty_uninstalled_games(&conn).unwrap_or_default();
+            let games = db::list_games(&conn)?;
+            (pruned_ids, games)
+        };
+        for gid in &pruned_ids {
+            db::delete_game_cover_files(&covers_dir, gid);
+        }
+        Ok(games)
     })
     .await
 }
@@ -298,6 +307,16 @@ pub fn rename_game(
 ) -> Result<Game, AppError> {
     let conn = state.0.lock().map_err(|_| AppError::Other("数据库锁异常".into()))?;
     db::rename_game(&conn, &game_id, &name)
+}
+
+#[tauri::command]
+pub fn relocate_game_install_dir(
+    state: State<DbState>,
+    game_id: String,
+    new_install_dir: String,
+) -> Result<Game, AppError> {
+    let conn = state.0.lock().map_err(|_| AppError::Other("数据库锁异常".into()))?;
+    db::relocate_game_install_dir(&conn, &game_id, &new_install_dir)
 }
 
 #[tauri::command]
@@ -1320,7 +1339,7 @@ pub async fn purge_game_archives(
         )?;
 
         let mut game_removed = false;
-        if rem_patches == 0 && rem_snaps == 0 && game.source == "steam" && !game.dir_exists {
+        if rem_patches == 0 && rem_snaps == 0 && !game.dir_exists {
             db::delete_game_cover_files(&covers_dir, &game_id);
             conn.execute("DELETE FROM games WHERE id = ?1", params![game_id])?;
             db::prune_empty_game_groups(&conn)?;
@@ -1373,7 +1392,32 @@ pub async fn prepare_uninstall(
         let state = app.state::<DbState>();
         let conn = state.0.lock().map_err(|_| AppError::Other("数据库锁异常".into()))?;
         let settings = db::get_settings(&conn)?;
-        cleanup::prepare_uninstall(&conn, &settings, &game_id, options)
+        let app_for_progress = app.clone();
+        let gid_for_progress = game_id.clone();
+        let report = cleanup::prepare_uninstall_with_progress(
+            &conn,
+            &settings,
+            &game_id,
+            options,
+            |stage, label, done, total| {
+                emit_patch_progress(
+                    &app_for_progress,
+                    "cleanup",
+                    &gid_for_progress,
+                    stage,
+                    label,
+                    done,
+                    total,
+                );
+            },
+        )?;
+        if report.deleted_patches > 0 || report.deleted_snapshots > 0 {
+            db::checkpoint_wal_truncate(&conn);
+            if sync_vault::is_sync_configured(&settings) {
+                sync_vault::spawn_background_game_push(app.clone(), game_id);
+            }
+        }
+        Ok(report)
     })
     .await
 }

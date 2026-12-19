@@ -267,6 +267,9 @@ export interface ImportSaveSnapshotResult {
 export interface CleanupOptions {
   backupSaves: boolean;
   useCustomSave: boolean;
+  deletePatches?: boolean;
+  deleteSnapshots?: boolean;
+  keepWhenUninstalled?: boolean;
 }
 
 export interface CleanupReport {
@@ -276,6 +279,9 @@ export interface CleanupReport {
   disabledPatches: number;
   removedFiles: number;
   restoredOriginals: number;
+  deletedPatches: number;
+  deletedSnapshots: number;
+  freedBytes: number;
   remainingEnabledPatches: number;
   remainingOriginalBackups: number;
   steamUninstallUrl: string | null;

@@ -1,6 +1,6 @@
 [package]
 name = "modvault"
-version = "0.1.0"
+version = "0.1.1"
 description = "ModVault — Windows 游戏 Mod、补丁与本地存档一体化桌面管理器"
 authors = ["reevebyte"]
 license = "MIT"

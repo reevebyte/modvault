@@ -2,8 +2,6 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useMotionValue } from "motion/react";
 import {
-  lazy,
-  Suspense,
   useEffect,
   useRef,
   useState,
@@ -12,19 +10,12 @@ import {
 } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { copyToClipboard } from "../lib/format";
-import { openExternalUrl } from "../lib/openExternal";
 import { api, extractErrorMessage } from "../lib/tauri";
 import { cn } from "../lib/utils";
 import { useAppStore, type GameTab } from "../store/useAppStore";
 import type { Game, LaunchCandidate, SyncPatchPolicy } from "../types/models";
 import { PatchPanel } from "./PatchPanel";
 import { SavePanel } from "./SavePanel";
-
-const CleanupWizardModal = lazy(() =>
-  import("./CleanupWizardModal").then((m) => ({
-    default: m.CleanupWizardModal,
-  })),
-);
 import { CenterUnderline } from "./fancy/text/underline-center";
 import { VerticalCutReveal } from "./fancy/text/vertical-cut-reveal";
 import { AppIcon, MorphToggleIcon } from "./motion/MorphToggleIcon";
@@ -73,9 +64,12 @@ export function GameDetail({ game }: GameDetailProps) {
     runningGameIds,
     pendingEacPromptGameId,
     requestEacPrompt,
+    requestDeleteGame,
     requestPurgeGame,
+    requestUninstallGame,
     requestRenameGame,
     refreshGames,
+    refreshGameGroups,
     refreshSelectedGameData,
     openBundleExport,
     openBundleImport,
@@ -90,9 +84,12 @@ export function GameDetail({ game }: GameDetailProps) {
       runningGameIds: s.runningGameIds,
       pendingEacPromptGameId: s.pendingEacPromptGameId,
       requestEacPrompt: s.requestEacPrompt,
+      requestDeleteGame: s.requestDeleteGame,
       requestPurgeGame: s.requestPurgeGame,
+      requestUninstallGame: s.requestUninstallGame,
       requestRenameGame: s.requestRenameGame,
       refreshGames: s.refreshGames,
+      refreshGameGroups: s.refreshGameGroups,
       refreshSelectedGameData: s.refreshSelectedGameData,
       openBundleExport: s.openBundleExport,
       openBundleImport: s.openBundleImport,
@@ -101,7 +98,6 @@ export function GameDetail({ game }: GameDetailProps) {
     })),
   );
 
-  const [cleanupOpen, setCleanupOpen] = useState(false);
   const [launchHovered, setLaunchHovered] = useState(false);
   const [launching, setLaunching] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -400,6 +396,24 @@ export function GameDetail({ game }: GameDetailProps) {
       pushToast("error", extractErrorMessage(err));
     } finally {
       setSavingLaunchConfig(false);
+    }
+  };
+
+  const handleRelocateInstallDir = async () => {
+    const picked = await open({
+      directory: true,
+      multiple: false,
+      defaultPath: game.dirExists ? game.installDir : undefined,
+      title: "选择新的游戏安装目录",
+    });
+    if (typeof picked === "string" && picked.trim()) {
+      try {
+        await api.relocateGameInstallDir(game.id, picked.trim());
+        await Promise.all([refreshGames(), refreshGameGroups()]);
+        pushToast("success", "已重新定位游戏目录");
+      } catch (err) {
+        pushToast("error", extractErrorMessage(err));
+      }
     }
   };
 
@@ -725,6 +739,17 @@ export function GameDetail({ game }: GameDetailProps) {
                           <AppIcon name="settings-2" className="h-3.5 w-3.5 text-muted-foreground" />
                           配置自定义启动项...
                         </DropdownMenuItem>
+                        {game.source === "manual" && (
+                          <DropdownMenuItem
+                            onSelect={() => void handleRelocateInstallDir()}
+                          >
+                            <AppIcon
+                              name="folder-cog"
+                              className="h-3.5 w-3.5 text-muted-foreground"
+                            />
+                            重新定位目录...
+                          </DropdownMenuItem>
+                        )}
                         <DropdownMenuSeparator />
                         <DropdownMenuItem onSelect={() => openBundleExport(game)}>
                           <AppIcon name="file-archive" className="h-3.5 w-3.5 text-muted-foreground" />
@@ -745,43 +770,50 @@ export function GameDetail({ game }: GameDetailProps) {
                                 : "跟随全局"}
                           </span>
                         </DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                          onSelect={() => setCleanupOpen(true)}
-                        >
-                          <AppIcon name="package-x" className="h-3.5 w-3.5 text-muted-foreground" />
-                          卸载前清理...
-                        </DropdownMenuItem>
-                        {game.dirExists &&
-                          game.source === "steam" &&
-                          Boolean(game.steamAppId) && (
+                        {game.dirExists && (
+                          <>
+                            <DropdownMenuSeparator />
                             <DropdownMenuItem
-                              onSelect={() => {
-                                void openExternalUrl(
-                                  `steam://uninstall/${game.steamAppId}`,
-                                ).catch((err) => {
-                                  pushToast("error", extractErrorMessage(err));
-                                });
-                              }}
+                              onSelect={() => requestUninstallGame(game)}
                             >
                               <AppIcon
-                                name="external-link"
+                                name="package-x"
                                 className="h-3.5 w-3.5 text-muted-foreground"
                               />
-                              在 Steam 卸载
+                              {game.source === "steam" && Boolean(game.steamAppId)
+                                ? "卸载游戏..."
+                                : "卸载前清理..."}
                             </DropdownMenuItem>
-                          )}
+                          </>
+                        )}
                         {!game.dirExists &&
-                          game.source === "steam" &&
                           (game.patchCount > 0 || game.snapshotCount > 0) && (
+                            <>
+                              <DropdownMenuSeparator />
+                              <DropdownMenuItem
+                                onSelect={() => requestPurgeGame(game)}
+                                className="text-destructive focus:bg-destructive/10 focus:text-destructive"
+                              >
+                                <AppIcon name="trash-2" className="h-3.5 w-3.5" />
+                                清理残留归档...
+                              </DropdownMenuItem>
+                            </>
+                          )}
+                        {((game.source === "manual" && game.dirExists) ||
+                          (!game.dirExists &&
+                            game.patchCount === 0 &&
+                            game.snapshotCount === 0)) && (
+                          <>
+                            <DropdownMenuSeparator />
                             <DropdownMenuItem
-                              onSelect={() => requestPurgeGame(game)}
+                              onSelect={() => requestDeleteGame(game)}
                               className="text-destructive focus:bg-destructive/10 focus:text-destructive"
                             >
                               <AppIcon name="trash-2" className="h-3.5 w-3.5" />
-                              清理残留归档...
+                              彻底删除记录...
                             </DropdownMenuItem>
-                          )}
+                          </>
+                        )}
                       </DropdownMenuContent>
                     </DropdownMenu>
                   </div>
@@ -802,8 +834,18 @@ export function GameDetail({ game }: GameDetailProps) {
                 未检测到安装目录，当前无法部署 Mod 或补丁，历史存档仍可随时备份或还原。
               </span>
               <div className="flex items-center gap-2">
-                {game.source === "steam" &&
-                  (game.patchCount > 0 || game.snapshotCount > 0) && (
+                {game.source === "manual" && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    onClick={() => void handleRelocateInstallDir()}
+                  >
+                    <AppIcon name="folder-cog" size={12} />
+                    重新定位目录
+                  </Button>
+                )}
+                {(game.patchCount > 0 || game.snapshotCount > 0) && (
                     <Button
                       type="button"
                       variant="outline"
@@ -834,16 +876,6 @@ export function GameDetail({ game }: GameDetailProps) {
           {activeGameTab === "saves" && <SavePanel game={game} />}
         </div>
       </ScrollArea>
-
-      {cleanupOpen && (
-        <Suspense fallback={null}>
-          <CleanupWizardModal
-            game={game}
-            openModal={cleanupOpen}
-            onClose={() => setCleanupOpen(false)}
-          />
-        </Suspense>
-      )}
 
       {/* Custom Launcher Config Dialog */}
       <Dialog open={launchConfigOpen} onOpenChange={setLaunchConfigOpen}>

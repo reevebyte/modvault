@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { formatBytes } from "../lib/format";
-import { openExternalUrl } from "../lib/openExternal";
 import { api, extractErrorMessage } from "../lib/tauri";
 import { useAppStore } from "../store/useAppStore";
 import type { Game } from "../types/models";
@@ -39,6 +38,7 @@ export function GameContextMenuContent({ game }: GameContextMenuContentProps) {
     refreshGameGroups,
     requestDeleteGame,
     requestPurgeGame,
+    requestUninstallGame,
     requestRenameGame,
     pushToast,
   } = useAppStore(
@@ -52,6 +52,7 @@ export function GameContextMenuContent({ game }: GameContextMenuContentProps) {
       refreshGameGroups: s.refreshGameGroups,
       requestDeleteGame: s.requestDeleteGame,
       requestPurgeGame: s.requestPurgeGame,
+      requestUninstallGame: s.requestUninstallGame,
       requestRenameGame: s.requestRenameGame,
       pushToast: s.pushToast,
     })),
@@ -135,15 +136,6 @@ export function GameContextMenuContent({ game }: GameContextMenuContentProps) {
       await api.setGameWorkspace(game.id, false);
       await Promise.all([refreshGames(), refreshGameGroups()]);
       pushToast("info", `已将「${game.name}」移出工作台`);
-    } catch (err) {
-      pushToast("error", extractErrorMessage(err));
-    }
-  };
-
-  const handleSteamUninstall = async () => {
-    if (!game.steamAppId) return;
-    try {
-      await openExternalUrl(`steam://uninstall/${game.steamAppId}`);
     } catch (err) {
       pushToast("error", extractErrorMessage(err));
     }
@@ -252,14 +244,18 @@ export function GameContextMenuContent({ game }: GameContextMenuContentProps) {
         </DropdownMenuSub>
       )}
 
-      {game.dirExists && game.source === "steam" && Boolean(game.steamAppId) && (
-        <DropdownMenuItem onSelect={() => void handleSteamUninstall()}>
+      {game.dirExists && (
+        <DropdownMenuItem onSelect={() => requestUninstallGame(game)}>
           <AppIcon
-            name="external-link"
+            name="package-x"
             size={13}
             className="text-muted-foreground"
           />
-          <span>在 Steam 卸载</span>
+          <span>
+            {game.source === "steam" && Boolean(game.steamAppId)
+              ? "卸载游戏..."
+              : "卸载前清理..."}
+          </span>
         </DropdownMenuItem>
       )}
 
@@ -273,7 +269,6 @@ export function GameContextMenuContent({ game }: GameContextMenuContentProps) {
       </DropdownMenuItem>
 
       {!game.dirExists &&
-        game.source === "steam" &&
         (game.patchCount > 0 || game.snapshotCount > 0) && (
           <>
             <DropdownMenuSeparator />
@@ -291,7 +286,10 @@ export function GameContextMenuContent({ game }: GameContextMenuContentProps) {
           </>
         )}
 
-      {game.source === "manual" && (
+      {((game.source === "manual" && game.dirExists) ||
+        (!game.dirExists &&
+          game.patchCount === 0 &&
+          game.snapshotCount === 0)) && (
         <>
           <DropdownMenuSeparator />
           <DropdownMenuItem

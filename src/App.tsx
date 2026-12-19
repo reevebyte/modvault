@@ -30,6 +30,11 @@ const AddGameModal = lazy(() =>
     default: m.AddGameModal,
   })),
 );
+const CleanupWizardModal = lazy(() =>
+  import("./components/CleanupWizardModal").then((m) => ({
+    default: m.CleanupWizardModal,
+  })),
+);
 const GroupManagerModal = lazy(() =>
   import("./components/GroupManagerModal").then((m) => ({
     default: m.GroupManagerModal,
@@ -63,6 +68,8 @@ function AppShell() {
     closeGroupManager,
     bundleExportGame,
     pendingBundleImportPath,
+    pendingUninstallGame,
+    requestUninstallGame,
     openBundleImport,
     closeBundleExport,
     closeBundleImport,
@@ -89,6 +96,8 @@ function AppShell() {
       closeGroupManager: s.closeGroupManager,
       bundleExportGame: s.bundleExportGame,
       pendingBundleImportPath: s.pendingBundleImportPath,
+      pendingUninstallGame: s.pendingUninstallGame,
+      requestUninstallGame: s.requestUninstallGame,
       openBundleImport: s.openBundleImport,
       closeBundleExport: s.closeBundleExport,
       closeBundleImport: s.closeBundleImport,
@@ -372,6 +381,14 @@ function AppShell() {
                 closeBundleExport();
                 closeBundleImport();
               }}
+            />
+          )}
+
+          {pendingUninstallGame && (
+            <CleanupWizardModal
+              game={pendingUninstallGame}
+              openModal={Boolean(pendingUninstallGame)}
+              onClose={() => requestUninstallGame(null)}
             />
           )}
         </Suspense>
